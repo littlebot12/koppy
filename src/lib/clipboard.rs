@@ -27,40 +27,46 @@ pub struct ClipboardItem {
 pub struct ClipboardManager {
     items: Vec<ClipboardItem>,
     next_id: u64,
+    monitor: bool,
 }
 
 impl ClipboardManager {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut manager = Self::default();
+    pub fn new(cx: &mut Context<Self>, monitor: bool) -> Self {
+        let mut manager = Self {
+            monitor,
+            ..Self::default()
+        };
         manager.load();
 
-        cx.spawn(async move |this, cx| {
-            loop {
-                // La lecture peut bloquer : on la fait hors du thread UI.
-                let text = cx
-                    .background_spawn(async move {
-                        Clipboard::new()
-                            .ok()
-                            .and_then(|mut clipboard| clipboard.get_text().ok())
-                    })
-                    .await;
+        if monitor {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    // La lecture peut bloquer : on la fait hors du thread UI.
+                    let text = cx
+                        .background_spawn(async move {
+                            Clipboard::new()
+                                .ok()
+                                .and_then(|mut clipboard| clipboard.get_text().ok())
+                        })
+                        .await;
 
-                let entity_alive = this
-                    .update(cx, |state, cx| {
-                        if let Some(text) = text {
-                            state.record_copied_text(text, cx);
-                        }
-                    })
-                    .is_ok();
+                    let entity_alive = this
+                        .update(cx, |state, cx| {
+                            if let Some(text) = text {
+                                state.record_copied_text(text, cx);
+                            }
+                        })
+                        .is_ok();
 
-                if !entity_alive {
-                    break;
+                    if !entity_alive {
+                        break;
+                    }
+
+                    cx.background_executor().timer(POLL_INTERVAL).await;
                 }
-
-                cx.background_executor().timer(POLL_INTERVAL).await;
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
 
         manager
     }
@@ -75,13 +81,17 @@ impl ClipboardManager {
     }
 
     fn save(&self) {
-        if let Some(parent) = Self::storage_path().parent() {
+        let path = Self::storage_path();
+        if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
 
         let payload =
             serde_json::to_string_pretty(&self.items).unwrap_or_else(|_| "[]".to_string());
-        let _ = fs::write(Self::storage_path(), payload);
+        let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        if fs::write(&temp, payload).is_ok() {
+            let _ = fs::rename(&temp, path);
+        }
     }
 
     fn load(&mut self) {
@@ -119,6 +129,10 @@ impl ClipboardManager {
         let clean = text.trim().to_string();
         if clean.is_empty() {
             return;
+        }
+
+        if self.monitor {
+            self.load();
         }
 
         if let Some(index) = self.items.iter().position(|item| item.text == clean) {
@@ -165,6 +179,9 @@ impl ClipboardManager {
     }
 
     fn toggle_pin(&mut self, id: u64) {
+        if !self.monitor {
+            self.load();
+        }
         if let Some(item) = self.items.iter_mut().find(|entry| entry.id == id) {
             item.pinned = !item.pinned;
             self.save();
@@ -172,6 +189,9 @@ impl ClipboardManager {
     }
 
     fn remove_item(&mut self, id: u64) {
+        if !self.monitor {
+            self.load();
+        }
         let Some(item) = self.items.iter().find(|entry| entry.id == id).cloned() else {
             return;
         };
@@ -185,6 +205,9 @@ impl ClipboardManager {
     }
 
     fn clear_unpinned(&mut self) {
+        if !self.monitor {
+            self.load();
+        }
         self.items.retain(|item| item.pinned);
         self.save();
     }
@@ -261,8 +284,9 @@ impl ClipboardManager {
             })
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|_, _, window, _| {
+                cx.listener(|_, _, window, cx| {
                     window.remove_window();
+                    cx.quit();
                 }),
             )
             .child(control_icon("close", "×", icon_color));
@@ -379,9 +403,10 @@ impl Render for ClipboardManager {
                     .h(px(124.0))
                     .overflow_hidden()
                     // Copie puis fermeture immédiate : comportement Win+V.
-                    .on_click(cx.listener(move |this, _, window, _| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.copy_to_system(&entry_text);
                         window.remove_window();
+                        cx.quit();
                     }))
                     .child(
                         div()

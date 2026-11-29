@@ -6,7 +6,8 @@
 #   KOPPY_BINARY=/chemin/koppy ./install-shortcut.sh  # depuis une archive de release
 #
 # Ce script ne télécharge rien : il installe le binaire fourni (ou compilé),
-# l'icône, le lanceur et le raccourci clavier dans ~/.local. 
+# l'icône, le lanceur, le raccourci clavier et le démarrage automatique dans
+# ~/.config. Il lance aussi Koppy une première fois en arrière-plan.
 # Pour installer depuis une release GitHub, utilise tools/install.sh, qui fournit
 # KOPPY_BINARY à ce script.
 #
@@ -57,6 +58,8 @@ BIN_DIR="${HOME}/.local/bin"
 BINARY="${BIN_DIR}/koppy"
 ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 APP_DIR="${HOME}/.local/share/applications"
+AUTOSTART_DIR="${HOME}/.config/autostart"
+AUTOSTART_ENTRY="${AUTOSTART_DIR}/koppy.desktop"
 
 KEYBINDING_PATH='/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/koppy/'
 SCHEMA='org.gnome.settings-daemon.plugins.media-keys.custom-keybinding'
@@ -86,6 +89,21 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 \
 command -v update-desktop-database >/dev/null 2>&1 \
     && update-desktop-database -q "${APP_DIR}" || true
 
+echo '==> Ajout de Koppy aux applications lancées au démarrage…'
+mkdir -p "${AUTOSTART_DIR}"
+cat > "${AUTOSTART_ENTRY}" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Koppy — Presse-papier
+Comment=Enregistre l'historique du presse-papier dès l'ouverture de la session
+Exec=${BINARY} --background
+Icon=koppy
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+EOF
+
 echo '==> Enregistrement du raccourci Shift+Super+V…'
 if command -v gsettings >/dev/null 2>&1; then
     # « custom-keybindings » est une liste complète (remplacement, pas ajout).
@@ -94,8 +112,6 @@ if command -v gsettings >/dev/null 2>&1; then
         gsettings set "${MEDIA_KEYS}" custom-keybindings "['${KEYBINDING_PATH}']"
     else
         echo "Raccourcis personnalisés existants détectés : ${current}"
-        echo "Ajoute manuellement '${KEYBINDING_PATH}' à cette liste, par exemple :"
-        echo "  gsettings set ${MEDIA_KEYS} custom-keybindings \"${current%]}, '${KEYBINDING_PATH}']\""
     fi
 
     gsettings set "${SCHEMA}:${KEYBINDING_PATH}" name 'Koppy — Presse-papier'
@@ -106,5 +122,25 @@ else
 fi
 
 echo
-echo 'Terminé ! Shift+Super+V ouvre maintenant Koppy au premier plan, centré.'
+if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    echo '==> Lancement de Koppy en arrière-plan…'
+    pkill -x koppy 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -x koppy >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "${BINARY}" --background </dev/null >/dev/null 2>&1 &
+    else
+        nohup "${BINARY}" --background </dev/null >/dev/null 2>&1 &
+    fi
+    echo
+    echo 'Terminé ! Koppy tourne en arrière-plan et sera relancé à chaque connexion.'
+else
+    echo 'Aucune session graphique détectée : Koppy sera lancé à la prochaine connexion.'
+    echo
+    echo 'Terminé ! Koppy sera lancé en arrière-plan à chaque connexion.'
+fi
+
+echo 'Shift+Super+V ouvre maintenant l’historique au premier plan, centré.'
 echo 'Tu peux aussi le vérifier/modifier dans Paramètres → Clavier → Raccourcis.'

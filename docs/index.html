@@ -84,7 +84,7 @@
         <div class="section-head">
           <span class="section-index">01 / Installation</span>
           <h2 id="install-title">Une commande, et c’est installé.</h2>
-          <p>Le script récupère la dernière release GitHub, vérifie son empreinte SHA-256, puis installe le binaire, l’icône du dock, le lanceur et le raccourci clavier.</p>
+          <p>Le script récupère la dernière release GitHub, vérifie son empreinte SHA-256, puis installe le binaire, l’icône du dock, le lanceur, le raccourci clavier et le démarrage automatique. Koppy est ensuite lancé une première fois en arrière-plan.</p>
         </div>
 
         <div class="install-card">
@@ -163,7 +163,7 @@
           <article class="feature-card">
             <svg class="icon feature-icon" aria-hidden="true"><use href="#i-desktop"></use></svg>
             <h3>Intégré au desktop</h3>
-            <p>Icône propre dans le dock, lanceur système, icônes SVG natives pour toutes les actions de la barre de titre.</p>
+            <p>Icône propre dans le dock, lanceur système, icônes SVG natives et lancement automatique à l’ouverture de la session.</p>
           </article>
         </div>
       </div>
@@ -203,6 +203,10 @@
           <details class="faq-item">
             <summary>Le raccourci fonctionne-t-il sous Wayland ? <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
             <p>Oui. Wayland interdit les raccourcis globaux captés par les applications, donc le script enregistre un raccourci personnalisé dans GNOME qui exécute <code>koppy --activate</code>. Sous X11, Koppy tente aussi un grab direct.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Koppy enregistre-t-il dès l’allumage ? <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+            <p>Oui. L’installation ajoute un lanceur dans <code>~/.config/autostart</code> : Koppy démarre en arrière-plan avec la session et enregistre chaque texte copié, sans fenêtre intrusive. <kbd>Shift</kbd> + <kbd>Super</kbd> + <kbd>V</kbd> affiche l’historique.</p>
           </details>
           <details class="faq-item">
             <summary>Où sont stockées les données ? <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>

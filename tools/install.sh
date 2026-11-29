@@ -5,8 +5,9 @@
 #
 # Télécharge la dernière release GitHub (binaire + icône + lanceur), vérifie
 # l'empreinte SHA-256, puis délègue l'installation à install-shortcut.sh, fourni
-# dans l'archive. Le script est volontairement compatible POSIX sh : il peut
-# être exécuté directement via `curl … | sh` ou `sh -c "$(curl …)"`.
+# dans l'archive : binaire, lanceur, raccourci, démarrage automatique et premier
+# lancement en arrière-plan. Le script est volontairement compatible POSIX sh :
+# il peut être exécuté via `curl … | sh` ou `sh -c "$(curl …)"`.
 #
 # Variables d'environnement facultatives :
 #   KOPPY_VERSION=v0.1.0   installe un tag précis au lieu de la dernière release
@@ -90,7 +91,7 @@ if [ "${KOPPY_SKIP_CHECKSUM:-0}" != '1' ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Extraction et installation (binaire, icône, lanceur, raccourci GNOME)
+# Extraction et installation (binaire, icône, lanceur, raccourci, autostart)
 # ---------------------------------------------------------------------------
 log "Extraction…"
 tar -xzf "${TMP_DIR}/${ASSET}" -C "$TMP_DIR"
@@ -102,9 +103,10 @@ if [ ! -x "${TMP_DIR}/koppy" ] \
     exit 1
 fi
 
-log "Installation du binaire, de l'icône et du raccourci…"
+log "Installation du binaire, du raccourci et du démarrage automatique…"
 chmod +x "${TMP_DIR}/install-shortcut.sh"
 KOPPY_BINARY="${TMP_DIR}/koppy" "${TMP_DIR}/install-shortcut.sh"
 
 log "Terminé."
-printf 'Lance Koppy avec Shift+Super+V ou : %s/.local/bin/koppy\n' "$HOME"
+printf 'Koppy démarre en arrière-plan à chaque connexion ; Shift+Super+V affiche l’historique.\n'
+printf 'Binaire : %s/.local/bin/koppy\n' "$HOME"

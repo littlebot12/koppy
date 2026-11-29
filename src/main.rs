@@ -9,7 +9,11 @@ use gpui::{
     px, size, AnyWindowHandle, App, AppContext, Application, Entity, TitlebarOptions, WindowBounds,
     WindowDecorations, WindowOptions,
 };
+#[cfg(unix)]
+use std::process::Child;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const APP_TITLE: &str = "Koppy — Presse-papier";
@@ -42,8 +46,12 @@ fn open_main_window(
                 app_id: Some("koppy".to_string()),
                 ..Default::default()
             },
-            |window, _cx| {
+            |window, cx| {
                 window.set_window_title(APP_TITLE);
+                window.on_window_should_close(cx, |_, cx| {
+                    cx.quit();
+                    true
+                });
 
                 window
                     .observe_window_appearance(|window, _| window.refresh())
@@ -57,56 +65,10 @@ fn open_main_window(
     handle.into()
 }
 
-/// Ré-affiche la fenêtre au premier plan, centrée sur l'écran, et retourne
-/// le handle de la nouvelle fenêtre.
-fn reopen_window_centered(
-    cx: &mut App,
-    entity: &Entity<ClipboardManager>,
-    previous_handle: Option<AnyWindowHandle>,
-) -> AnyWindowHandle {
-    let (current_size, maximized) = previous_handle
-        .and_then(|handle| {
-            handle
-                .update(cx, |_, window, _| {
-                    (
-                        window.bounds().size,
-                        matches!(window.window_bounds(), WindowBounds::Maximized(_)),
-                    )
-                })
-                .ok()
-        })
-        .unwrap_or((default_window_size(), false));
+fn run_gui() {
+    Application::new().with_assets(SystemIcons).run(move |cx: &mut App| {
+        let entity = cx.new(|cx| ClipboardManager::new(cx, false));
 
-    let window_size =
-        if maximized || current_size.width <= px(0.0) || current_size.height <= px(0.0) {
-            default_window_size()
-        } else {
-            current_size
-        };
-
-    if let Some(handle) = previous_handle {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    }
-
-    let handle = open_main_window(cx, entity, window_size);
-    // Demande aussi l'activation côté compositeur (Wayland/X11).
-    let _ = handle.update(cx, |_, window, _| window.activate_window());
-    handle
-}
-
-fn main() {
-    if send_activation() {
-        return;
-    }
-
-    Application::new().with_assets(SystemIcons).run(|cx: &mut App| {
-        let (tx, rx) = async_channel::unbounded::<()>();
-        let entity = cx.new(ClipboardManager::new);
-
-        listen_for_activation(tx.clone());
-        grab_global_hotkey(tx.clone());
-
-        let activation_entity = entity.clone();
         cx.spawn(async move |cx| {
             for _ in 0..50 {
                 let has_display = cx.update(|cx| !cx.displays().is_empty()).unwrap_or(false);
@@ -118,33 +80,97 @@ fn main() {
                     .await;
             }
 
-            let mut window_handle = cx
-                .update(|cx| {
-                    Some(open_main_window(
-                        cx,
-                        &activation_entity,
-                        default_window_size(),
-                    ))
-                })
-                .ok()
-                .flatten();
+            cx.update(|cx| {
+                open_main_window(cx, &entity, default_window_size());
+            })
+            .ok();
+        })
+        .detach();
+    });
+}
 
+#[cfg(unix)]
+fn spawn_helper(arg: &str) -> std::io::Result<Child> {
+    use std::process::{Command, Stdio};
+
+    Command::new(std::env::current_exe()?)
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+#[cfg(unix)]
+fn run_service() {
+    Application::headless().run(move |cx: &mut App| {
+        let (tx, rx) = async_channel::unbounded::<()>();
+        let entity = cx.new(|cx| ClipboardManager::new(cx, true));
+
+        listen_for_activation(tx.clone());
+        grab_global_hotkey(tx.clone());
+
+        let gui: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+        let service_gui = gui.clone();
+        let keep_entity = entity.clone();
+
+        cx.spawn(async move |_cx| {
+            let _keep_entity = keep_entity;
             while rx.recv().await.is_ok() {
-                let entity = activation_entity.clone();
-                let previous_handle = window_handle;
-
-                window_handle = cx
-                    .update(move |cx| Some(reopen_window_centered(cx, &entity, previous_handle)))
-                    .ok()
-                    .flatten();
-
-                if window_handle.is_none() {
-                    break; // L'application est en train de se fermer.
+                let mut guard = service_gui.lock().unwrap();
+                if let Some(child) = guard.as_mut() {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
+                *guard = spawn_helper("--gui").ok();
             }
         })
         .detach();
     });
+}
+
+#[cfg(unix)]
+fn ensure_service() {
+    let _ = spawn_helper("--service");
+    for _ in 0..50 {
+        if notify_instance(false) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+
+    if has("--background") || has("--service") {
+        if notify_instance(false) {
+            return;
+        }
+        run_service();
+        return;
+    }
+
+    if has("--gui") {
+        run_gui();
+        return;
+    }
+
+    if notify_instance(true) {
+        return;
+    }
+
+    ensure_service();
+    if !notify_instance(true) {
+        run_gui();
+    }
+}
+
+#[cfg(not(unix))]
+fn main() {
+    run_gui();
 }
 
 
@@ -157,8 +183,11 @@ fn activation_socket_path() -> PathBuf {
         .join("koppy.sock")
 }
 
+/// Prévient l'instance en cours. Avec `activate = false`, la connexion sert
+/// uniquement à détecter cette instance (utile au démarrage automatique, qui
+/// ne doit pas ouvrir de fenêtre si Koppy tourne déjà).
 #[cfg(unix)]
-fn send_activation() -> bool {
+fn notify_instance(activate: bool) -> bool {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
 
@@ -166,11 +195,12 @@ fn send_activation() -> bool {
         return false;
     };
 
-    stream.write_all(b"activate").is_ok() && stream.flush().is_ok()
+    let message: &[u8] = if activate { b"activate" } else { b"ping" };
+    stream.write_all(message).is_ok() && stream.flush().is_ok()
 }
 
 #[cfg(not(unix))]
-fn send_activation() -> bool {
+fn notify_instance(_activate: bool) -> bool {
     false
 }
 

@@ -2,7 +2,8 @@
 
 Gestionnaire du presse-papier pour Linux (GPUI / Rust) : historique automatique
 de tout texte copié, épinglage, persistance, thème clair/sombre suivant le
-système, et raccourci global **Shift + Super + V**.
+système, raccourci global **Shift + Super + V** et démarrage automatique avec la
+session.
 
 ## Page de présentation
 
@@ -12,6 +13,9 @@ Le déploiement est assuré par `.github/workflows/deploy-pages.yml`.
 
 ## Utilisation
 
+- **Au démarrage de la session** : Koppy est lancé automatiquement en
+  arrière-plan (sans fenêtre) et enregistre l'historique dès le premier copier.
+  L'installation le lance aussi une première fois.
 - **Shift + Super + V** : affiche Koppy au premier plan, centré (démarre
   l'application si elle n'est pas déjà lancée). Sous Wayland, ce raccourci est
   enregistré dans les réglages GNOME et exécute `koppy --activate`.
@@ -26,9 +30,17 @@ Le déploiement est assuré par `.github/workflows/deploy-pages.yml`.
 ### Ligne de commande
 
 ```bash
-koppy            # lance l'application (ou active la fenêtre existante)
-koppy --activate # active la fenêtre existante, ou la démarre si besoin
+koppy              # lance l'application (ou active la fenêtre existante)
+koppy --activate   # active la fenêtre existante, ou la démarre si besoin
+koppy --background # service sans fenêtre qui enregistre l'historique (démarrage auto)
+koppy --gui        # ouvre uniquement la fenêtre (utilisé par le service)
 ```
+
+En mode `--background`, seul le service d'enregistrement reste en mémoire, sans
+aucune fenêtre. La fenêtre ouverte via le raccourci est un processus séparé : la
+fermer la fait disparaître complètement du dock sans couper l'enregistrement.
+Pour arrêter le service, utilise `pkill -x koppy` (il reviendra à la prochaine
+connexion).
 
 ## Installation en une commande (Ubuntu 24.04, x86_64)
 
@@ -37,8 +49,9 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/littlebot12/koppy/main/too
 ```
 
 Le script `tools/install.sh` télécharge la dernière release, vérifie son
-empreinte SHA-256, puis installe le binaire, l'icône, le lanceur et le raccourci
-**Shift + Super + V**. Pour épingler une version précise :
+empreinte SHA-256, puis installe le binaire, l'icône, le lanceur, le raccourci
+**Shift + Super + V** et le démarrage automatique ; il lance ensuite Koppy une
+première fois en arrière-plan. Pour épingler une version précise :
 
 ```bash
 KOPPY_VERSION=v0.1.0 sh -c "$(curl -fsSL https://raw.githubusercontent.com/littlebot12/koppy/main/tools/install.sh)"
@@ -60,7 +73,11 @@ Le script :
 1. installe le binaire dans `~/.local/bin/koppy` ;
 2. installe l'icône et le lanceur (`~/.local/share/applications/koppy.desktop`)
    pour que l'application apparaisse dans le dock avec sa propre icône ;
-3. enregistre le raccourci **Shift + Super + V** dans GNOME.
+3. enregistre le raccourci **Shift + Super + V** dans GNOME ;
+4. ajoute `~/.config/autostart/koppy.desktop` pour lancer Koppy en arrière-plan
+   à chaque connexion ;
+5. lance Koppy une première fois en arrière-plan (si une session graphique est
+   active).
 
 Si tu as déjà des raccourcis personnalisés, le script t'indique comment ajouter
 le chemin `koppy` à la liste au lieu de l'écraser.
