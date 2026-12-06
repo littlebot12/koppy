@@ -28,6 +28,8 @@ pub struct ClipboardManager {
     items: Vec<ClipboardItem>,
     next_id: u64,
     monitor: bool,
+    /// Empêche d'enregistrer plusieurs fois l'observateur de focus.
+    activation_observed: bool,
 }
 
 impl ClipboardManager {
@@ -167,10 +169,12 @@ impl ClipboardManager {
         self.next_id += 1;
 
         while self.items.len() > MAX_ITEMS {
+            // Les éléments sont triés du plus récent au plus ancien : on retire
+            // le plus ancien non épinglé, jamais le nouvel élément (index 0).
             let remove_index = self
                 .items
                 .iter()
-                .position(|item| !item.pinned)
+                .rposition(|item| !item.pinned)
                 .unwrap_or(self.items.len() - 1);
             self.items.remove(remove_index);
         }
@@ -336,6 +340,23 @@ impl ClipboardManager {
 
 impl Render for ClipboardManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Comportement Win+V : la fenêtre se ferme dès qu'elle perd le focus
+        // (clic ailleurs sur l'écran). On ignore la perte de focus tant que la
+        // fenêtre n'a pas encore été active une première fois.
+        if !self.activation_observed {
+            self.activation_observed = true;
+            let mut was_active = window.is_window_active();
+            cx.observe_window_activation(window, move |_, window, cx| {
+                if window.is_window_active() {
+                    was_active = true;
+                } else if was_active {
+                    window.remove_window();
+                    cx.quit();
+                }
+            })
+            .detach();
+        }
+
         let has_custom_titlebar = matches!(window.window_decorations(), Decorations::Client { .. });
 
         let theme = Theme::from_appearance(window.appearance());
